@@ -1,0 +1,12 @@
+[package]
+name = "virtmon-platform"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Cross-platform display backends (macOS CGVirtualDisplay, Windows IddCx/MttVDD, Linux VKMS/EVDI/Wayland/X11)"
+
+[dependencies]
+virtmon-core.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true

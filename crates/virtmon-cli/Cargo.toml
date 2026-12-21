@@ -1,0 +1,19 @@
+[package]
+name = "virtmon-cli"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Command-line interface for VirtMon cross-platform virtual monitor manager"
+
+[[bin]]
+name = "virtmon"
+path = "src/main.rs"
+
+[dependencies]
+virtmon-core.workspace = true
+virtmon-platform.workspace = true
+clap.workspace = true
+anyhow.workspace = true
+serde_json.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true

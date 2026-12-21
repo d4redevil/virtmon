@@ -1,0 +1,78 @@
+;
+; VirtMonIddCx.inf
+; MIT License - Copyright (c) 2026 VirtMon Contributors
+;
+; Windows Indirect Display Driver (UMDF 2 / IddCx) for VirtMon.
+; Hardware ID: Root\VirtMonIddCx
+;
+
+[Version]
+PnpLockDown=1
+Signature="$Windows NT$"
+Class=Display
+ClassGUID={4d36e968-e325-11ce-bfc1-08002be10318}
+Provider=%ManufacturerName%
+CatalogFile=VirtMonIddCx.cat
+DriverVer=12/20/2026,0.1.0.0
+
+[Manufacturer]
+%ManufacturerName%=Standard,NTamd64,NTarm64
+
+[Standard.NTamd64]
+%DeviceName%=VirtMon_Install, Root\VirtMonIddCx
+
+[Standard.NTarm64]
+%DeviceName%=VirtMon_Install, Root\VirtMonIddCx
+
+[SourceDisksFiles]
+VirtMonIddCx.dll=1
+
+[SourceDisksNames]
+1 = %DiskName%
+
+; =================== UMDF Device ==================================
+
+[VirtMon_Install.NT]
+CopyFiles=UMDriverCopy
+
+[VirtMon_Install.NT.hw]
+AddReg = VirtMon_HardwareDeviceSettings
+
+[VirtMon_HardwareDeviceSettings]
+HKR,, "UpperFilters", %REG_MULTI_SZ_APPEND%, "IndirectKmd"
+HKR, "WDF", "WdfDirectedPowerTransitionEnable", 0x00010001, 1
+
+[VirtMon_Install.NT.Services]
+AddService=WUDFRd,0x000001fa,WUDFRD_ServiceInstall
+
+[VirtMon_Install.NT.Wdf]
+UmdfService=VirtMonIddCx,VirtMon_Install_UmdfService
+UmdfServiceOrder=VirtMonIddCx
+UmdfKernelModeClientPolicy = AllowKernelModeClients
+
+[VirtMon_Install_UmdfService]
+UmdfLibraryVersion=2.25.0
+ServiceBinary=%12%\UMDF\VirtMonIddCx.dll
+UmdfExtensions = IddCx0102
+
+[WUDFRD_ServiceInstall]
+DisplayName    = %WudfRdDisplayName%
+ServiceType    = 1
+StartType      = 3
+ErrorControl   = 1
+ServiceBinary  = %12%\WUDFRd.sys
+
+[DestinationDirs]
+UMDriverCopy=12,UMDF ; %SystemRoot%\system32\drivers\UMDF
+
+[UMDriverCopy]
+VirtMonIddCx.dll
+
+; =================== Generic ==================================
+
+[Strings]
+ManufacturerName="VirtMon Open Source"
+DiskName="VirtMon Virtual Display Driver Installation Disk"
+WudfRdDisplayName="Windows Driver Foundation - User-mode Driver Framework Reflector"
+DeviceName="VirtMon Virtual Display Adapter"
+REG_MULTI_SZ_APPEND=0x00010008
