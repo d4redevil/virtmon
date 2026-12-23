@@ -44,6 +44,13 @@ mod imp {
         height: f64,
     }
 
+    #[repr(C)]
+    #[derive(Clone, Copy)]
+    struct CGPoint {
+        x: f64,
+        y: f64,
+    }
+
     #[link(name = "objc", kind = "dylib")]
     extern "C" {
         fn objc_getClass(name: *const c_char) -> Class;
@@ -138,6 +145,18 @@ mod imp {
     }
 
     #[inline]
+    unsafe fn msg1_point_void(obj: Id, s: Sel, arg: CGPoint) {
+        let f: extern "C" fn(Id, Sel, CGPoint) = mem::transmute(objc_msgSend as *const ());
+        f(obj, s, arg)
+    }
+
+    #[inline]
+    unsafe fn responds_to(obj: Id, s: Sel) -> bool {
+        let f: extern "C" fn(Id, Sel, Sel) -> i8 = mem::transmute(objc_msgSend as *const ());
+        f(obj, sel("respondsToSelector:"), s) != 0
+    }
+
+    #[inline]
     unsafe fn msg1_cstr_id(cls: Class, s: Sel, arg: *const c_char) -> Id {
         let f: extern "C" fn(Class, Sel, *const c_char) -> Id =
             mem::transmute(objc_msgSend as *const ());
@@ -161,31 +180,60 @@ mod imp {
     struct RetainedDisplay {
         info: VirtualMonitorInfo,
         handle: Id,
+        queue: Id,
     }
 
-    // CGVirtualDisplay is retained on a private dispatch queue and managed under &mut self.
+    // CGVirtualDisplay is retained with its own serial dispatch queue under &mut self.
     unsafe impl Send for RetainedDisplay {}
 
     impl Drop for RetainedDisplay {
         fn drop(&mut self) {
-            if !self.handle.is_null() {
-                unsafe {
+            unsafe {
+                if !self.handle.is_null() {
                     msg0_void(self.handle, sel("release"));
+                    self.handle = ptr::null_mut();
                 }
-                self.handle = ptr::null_mut();
+                if !self.queue.is_null() {
+                    msg0_void(self.queue, sel("release"));
+                    self.queue = ptr::null_mut();
+                }
             }
         }
     }
 
     pub struct MacOsVirtualDisplayBackend {
         displays: Vec<RetainedDisplay>,
+        next_serial: u32,
     }
 
     impl MacOsVirtualDisplayBackend {
         pub fn new() -> Self {
             Self {
                 displays: Vec::new(),
+                next_serial: 1,
             }
+        }
+
+        fn allocate_unique_serial(&mut self, requested: u32) -> u32 {
+            let taken = requested == 0
+                || self
+                    .displays
+                    .iter()
+                    .any(|d| d.info.config.serial_number == requested);
+            if !taken {
+                self.next_serial = self.next_serial.max(requested.saturating_add(1));
+                return requested;
+            }
+            while self
+                .displays
+                .iter()
+                .any(|d| d.info.config.serial_number == self.next_serial)
+            {
+                self.next_serial = self.next_serial.saturating_add(1);
+            }
+            let assigned = self.next_serial;
+            self.next_serial = self.next_serial.saturating_add(1);
+            assigned
         }
 
         fn classes_available() -> bool {
@@ -219,20 +267,25 @@ mod imp {
                 let alloc_sel = sel("alloc");
                 let autorelease_sel = sel("autorelease");
 
+                let (max_w, max_h) = config.max_dimensions();
+
                 // Primary active mode
                 let primary = init_mode(
                     msg0_id(mode_cls, alloc_sel),
-                    config.width,
-                    config.height,
+                    config.width.min(max_w),
+                    config.height.min(max_h),
                     config.refresh_rate_hz,
                 );
                 if !primary.is_null() {
                     mode_objs.push(msg0_id(primary, autorelease_sel));
                 }
 
-                // Additional BetterDummy-style resolution list modes
+                // Additional BetterDummy-style resolution list modes (clamped to descriptor max)
                 for m in &config.modes {
-                    if m.width == config.width && m.height == config.height {
+                    if (m.width == config.width && m.height == config.height)
+                        || m.width > max_w
+                        || m.height > max_h
+                    {
                         continue;
                     }
                     let obj = init_mode(
@@ -254,7 +307,10 @@ mod imp {
                 );
 
                 let settings = msg0_id(msg0_id(settings_cls, alloc_sel), sel("init"));
-                msg1_u32_void(settings, sel("setHiDPI:"), u32::from(config.hidpi));
+                let hidpi_sel = sel("setHiDPI:");
+                if responds_to(settings, hidpi_sel) {
+                    msg1_u32_void(settings, hidpi_sel, u32::from(config.hidpi));
+                }
                 msg1_id_void(settings, sel("setModes:"), modes_array);
 
                 Ok(msg0_id(settings, autorelease_sel))
@@ -311,7 +367,7 @@ mod imp {
             Ok(self.displays.iter().map(|d| d.info.clone()).collect())
         }
 
-        fn create_monitor(&mut self, config: VirtualMonitorConfig) -> Result<VirtualMonitorInfo> {
+        fn create_monitor(&mut self, mut config: VirtualMonitorConfig) -> Result<VirtualMonitorInfo> {
             config.validate()?;
             if !Self::classes_available() {
                 return Err(VirtMonError::BackendUnavailable {
@@ -319,6 +375,10 @@ mod imp {
                     reason: "CGVirtualDisplay private classes are not available".to_string(),
                 });
             }
+
+            // Guarantee unique (vendorID, productID, serialNum) so WindowServer never
+            // collides or replaces an existing virtual monitor.
+            config.serial_number = self.allocate_unique_serial(config.serial_number);
 
             let _pool = AutoreleasePool::new();
             unsafe {
@@ -335,7 +395,9 @@ mod imp {
                 let ns_name =
                     msg1_cstr_id(ns_string_cls, sel("stringWithUTF8String:"), name_c.as_ptr());
 
-                let queue_label = CString::new("io.virtmon.cgvirtualdisplay").unwrap();
+                let queue_label =
+                    CString::new(format!("io.virtmon.cgvirtualdisplay.{}", config.serial_number))
+                        .unwrap();
                 let queue = dispatch_queue_create(queue_label.as_ptr(), ptr::null());
 
                 msg1_id_void(descriptor, sel("setName:"), ns_name);
@@ -351,18 +413,57 @@ mod imp {
                 );
                 msg1_u32_void(descriptor, sel("setVendorID:"), config.vendor_id);
                 msg1_u32_void(descriptor, sel("setProductID:"), config.product_id);
-                msg1_u32_void(descriptor, sel("setSerialNum:"), config.serial_number);
-                msg1_id_void(descriptor, sel("setQueue:"), queue);
+
+                // macOS 11+ uses `setSerialNum:`; check fallback just in case.
+                let serial_sel = sel("setSerialNum:");
+                if responds_to(descriptor, serial_sel) {
+                    msg1_u32_void(descriptor, serial_sel, config.serial_number);
+                } else {
+                    let alt_serial = sel("setSerialNumber:");
+                    if responds_to(descriptor, alt_serial) {
+                        msg1_u32_void(descriptor, alt_serial, config.serial_number);
+                    }
+                }
+
+                // Set standard sRGB / D65 color primaries so WindowServer initializes color
+                // management cleanly on macOS Ventura / Sonoma / Sequoia / newer.
+                let red_sel = sel("setRedPrimary:");
+                if responds_to(descriptor, red_sel) {
+                    msg1_point_void(descriptor, red_sel, CGPoint { x: 0.640, y: 0.330 });
+                    msg1_point_void(
+                        descriptor,
+                        sel("setGreenPrimary:"),
+                        CGPoint { x: 0.300, y: 0.600 },
+                    );
+                    msg1_point_void(
+                        descriptor,
+                        sel("setBluePrimary:"),
+                        CGPoint { x: 0.150, y: 0.060 },
+                    );
+                    msg1_point_void(
+                        descriptor,
+                        sel("setWhitePoint:"),
+                        CGPoint { x: 0.3127, y: 0.3290 },
+                    );
+                }
+
+                // macOS class-dump exposes `setDispatchQueue:` (aliased to `queue`).
+                let dq_sel = sel("setDispatchQueue:");
+                if responds_to(descriptor, dq_sel) {
+                    msg1_id_void(descriptor, dq_sel, queue);
+                } else {
+                    msg1_id_void(descriptor, sel("setQueue:"), queue);
+                }
 
                 let display_alloc = msg0_id(display_cls, sel("alloc"));
                 let display = msg1_id(display_alloc, sel("initWithDescriptor:"), descriptor);
 
                 msg0_void(descriptor, sel("release"));
-                if !queue.is_null() {
-                    msg0_void(queue, sel("release"));
-                }
 
                 if display.is_null() {
+                    if !queue.is_null() {
+                        msg0_void(queue, sel("release"));
+                    }
                     return Err(VirtMonError::Platform(
                         "CGVirtualDisplay initWithDescriptor: returned nil".to_string(),
                     ));
@@ -372,27 +473,31 @@ mod imp {
                 let applied = msg1_id_bool(display, sel("applySettings:"), settings);
                 if !applied {
                     msg0_void(display, sel("release"));
+                    if !queue.is_null() {
+                        msg0_void(queue, sel("release"));
+                    }
                     return Err(VirtMonError::Platform(
                         "CGVirtualDisplay applySettings: returned NO".to_string(),
                     ));
                 }
 
                 let display_id = msg0_u32(display, sel("displayID"));
+                let serial = config.serial_number;
                 let info = VirtualMonitorInfo {
                     id: MonitorId::new(),
                     backend: BackendKind::MacOsCgVirtualDisplay,
                     status: MonitorStatus::Active,
                     os_display_id: Some(display_id.to_string()),
                     config,
-                    note: Some(
-                        "Active via CGVirtualDisplay. Keep VirtMon running to keep this monitor connected."
-                            .to_string(),
-                    ),
+                    note: Some(format!(
+                        "Active via CGVirtualDisplay (displayID={display_id}, serial={serial}). Keep VirtMon running so macOS keeps it connected."
+                    )),
                 };
 
                 self.displays.push(RetainedDisplay {
                     info: info.clone(),
                     handle: display,
+                    queue,
                 });
 
                 Ok(info)

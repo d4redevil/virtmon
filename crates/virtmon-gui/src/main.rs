@@ -7,6 +7,20 @@ use eframe::egui;
 use icon::generate_monitor_icon_rgba;
 
 fn main() -> eframe::Result<()> {
+    // Handle self-elevated Windows driver installation triggered via UAC (`ShellExecuteW "runas"`).
+    if std::env::args().any(|a| a == "--install-driver-elevated") {
+        match virtmon_platform::windows_installer::perform_elevated_install() {
+            Ok(msg) => {
+                eprintln!("{msg}");
+                std::process::exit(0);
+            }
+            Err(err) => {
+                eprintln!("Driver install failed: {err}");
+                std::process::exit(1);
+            }
+        }
+    }
+
     tracing_subscriber::fmt()
         .with_env_filter(
             tracing_subscriber::EnvFilter::try_from_default_env()

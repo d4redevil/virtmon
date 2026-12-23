@@ -36,12 +36,21 @@ impl MockBackend {
     /// Creates a mock backend backed by a specific JSON file path.
     pub fn with_state_path(path: PathBuf) -> Result<Self> {
         let monitors = store::load_monitors(&path)?;
-        let next_display_num = (monitors.len() as u32) + 1;
+        let next_display_num = next_numeric_suffix(&monitors, "MOCK-");
         Ok(Self {
             state_path: Some(path),
             monitors,
             next_display_num,
         })
+    }
+
+    fn next_serial(&self) -> u32 {
+        self.monitors
+            .iter()
+            .map(|m| m.config.serial_number)
+            .max()
+            .unwrap_or(0)
+            .saturating_add(1)
     }
 
     fn persist(&self) -> Result<()> {
@@ -91,11 +100,20 @@ impl DisplayBackend for MockBackend {
         Ok(self.monitors.clone())
     }
 
-    fn create_monitor(&mut self, config: VirtualMonitorConfig) -> Result<VirtualMonitorInfo> {
+    fn create_monitor(&mut self, mut config: VirtualMonitorConfig) -> Result<VirtualMonitorInfo> {
         config.validate()?;
         let id = MonitorId::new();
         let os_display_id = format!("MOCK-{}", self.next_display_num);
         self.next_display_num += 1;
+
+        if config.serial_number == 0
+            || self
+                .monitors
+                .iter()
+                .any(|m| m.config.serial_number == config.serial_number)
+        {
+            config.serial_number = self.next_serial();
+        }
 
         let info = VirtualMonitorInfo {
             id,
@@ -170,4 +188,31 @@ mod tests {
         backend.remove_monitor(&created.id).unwrap();
         assert!(backend.list_monitors().unwrap().is_empty());
     }
+
+    #[test]
+    fn mock_assigns_unique_ids_and_serials_after_removal() {
+        let mut backend = MockBackend::in_memory();
+        let cfg = find_preset("16-9-1440p").unwrap().to_config(None, None);
+        let m1 = backend.create_monitor(cfg.clone()).unwrap();
+        let m2 = backend.create_monitor(cfg.clone()).unwrap();
+        assert_ne!(m1.id, m2.id);
+        assert_ne!(m1.os_display_id, m2.os_display_id);
+        assert_ne!(m1.config.serial_number, m2.config.serial_number);
+
+        backend.remove_monitor(&m1.id).unwrap();
+        let m3 = backend.create_monitor(cfg).unwrap();
+        assert_ne!(m2.os_display_id, m3.os_display_id);
+        assert_ne!(m2.config.serial_number, m3.config.serial_number);
+    }
+}
+
+fn next_numeric_suffix(monitors: &[VirtualMonitorInfo], prefix: &str) -> u32 {
+    monitors
+        .iter()
+        .filter_map(|m| m.os_display_id.as_deref())
+        .filter_map(|id| id.strip_prefix(prefix))
+        .filter_map(|n| n.parse::<u32>().ok())
+        .max()
+        .unwrap_or(0)
+        .saturating_add(1)
 }

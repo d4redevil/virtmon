@@ -73,6 +73,10 @@ enum Commands {
         /// Diagonal panel size in inches (used to compute physical mm dimensions)
         #[arg(long)]
         diagonal: Option<f64>,
+
+        /// Keep the CLI process running until Ctrl+C (required on macOS to keep CGVirtualDisplay attached)
+        #[arg(long)]
+        hold: bool,
     },
 
     /// List managed virtual monitors
@@ -127,6 +131,13 @@ enum Commands {
         /// Target OS: windows, macos, or linux (defaults to current OS)
         platform: Option<String>,
     },
+
+    /// Extract and install the embedded VirtMonIddCx driver on Windows (requests Admin/UAC)
+    InstallDriver {
+        /// Internal flag used when re-launched elevated via UAC
+        #[arg(long, hide = true)]
+        elevated: bool,
+    },
 }
 
 fn main() -> Result<()> {
@@ -148,6 +159,17 @@ fn main() -> Result<()> {
             println!("{}", driver_guide(platform.as_deref()));
             Ok(())
         }
+        Commands::InstallDriver { elevated } => {
+            let msg = if elevated {
+                virtmon_platform::windows_installer::perform_elevated_install()?
+            } else {
+                virtmon_platform::windows_installer::launch_elevated_install(
+                    "install-driver --elevated",
+                )?
+            };
+            println!("{msg}");
+            Ok(())
+        }
         Commands::Backends => cmd_backends(cli.json),
         command => {
             let backend = create_backend(backend_kind)
@@ -166,6 +188,7 @@ fn main() -> Result<()> {
                     x,
                     y,
                     diagonal,
+                    hold,
                 } => {
                     let hidpi_override = if hidpi {
                         Some(true)
@@ -228,9 +251,20 @@ fn main() -> Result<()> {
                             if info.config.hidpi { "HiDPI" } else { "1x" }
                         );
                         println!("  Modes:      {} exposed", info.config.modes.len().max(1));
+                        println!("  Serial:     #{}", info.config.serial_number);
+                        println!("  OS ID:      {}", info.os_display_id.as_deref().unwrap_or("-"));
                         println!("  Status:     {}", info.status);
                         if let Some(note) = info.note {
                             println!("  Note:       {note}");
+                        }
+                        if info.backend == BackendKind::MacOsCgVirtualDisplay && !hold {
+                            println!("  Warning:    macOS disconnects CGVirtualDisplay as soon as this CLI exits. Re-run with --hold or use virtmon-gui.");
+                        }
+                    }
+                    if hold {
+                        eprintln!("Holding virtual monitor active. Press Ctrl+C to disconnect and exit...");
+                        loop {
+                            std::thread::sleep(std::time::Duration::from_secs(3600));
                         }
                     }
                     Ok(())

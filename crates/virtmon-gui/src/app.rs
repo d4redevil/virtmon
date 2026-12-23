@@ -86,6 +86,21 @@ impl VirtMonApp {
             Err(err) => (None, Some(err)),
         };
 
+        let mut status_banner = None;
+        #[cfg(target_os = "windows")]
+        if selected_backend == BackendKind::Mock
+            && (!virtmon_platform::windows_installer::is_driver_in_store()
+                || !virtmon_platform::windows_installer::is_virtmon_adapter_present())
+            && virtmon_platform::windows_installer::has_embedded_driver()
+        {
+            match virtmon_platform::windows_installer::launch_elevated_install(
+                "--install-driver-elevated",
+            ) {
+                Ok(msg) => status_banner = Some((false, msg)),
+                Err(err) => status_banner = Some((true, format!("Auto-install skipped: {err}"))),
+            }
+        }
+
         Self {
             manager,
             selected_backend,
@@ -94,7 +109,7 @@ impl VirtMonApp {
             tray,
             tray_error,
             active_tab: Tab::Monitors,
-            status_banner: None,
+            status_banner,
             form_name: "VirtMon Display".to_string(),
             form_width: 2560,
             form_height: 1440,
@@ -337,6 +352,36 @@ impl VirtMonApp {
             });
         });
 
+        if self.selected_backend == BackendKind::Mock {
+            ui.add_space(4.0);
+            egui::Frame::none()
+                .fill(egui::Color32::from_rgb(67, 40, 12))
+                .stroke(egui::Stroke::new(1.0_f32, egui::Color32::from_rgb(245, 158, 11)))
+                .inner_margin(egui::Margin::symmetric(8.0, 5.0))
+                .rounding(4.0)
+                .show(ui, |ui| {
+                    ui.horizontal_wrapped(|ui| {
+                        ui.colored_label(
+                            egui::Color32::from_rgb(253, 224, 71),
+                            "⚠ SIMULATION MODE (Mock): Monitors added here do NOT appear in Windows Display Settings, macOS System Settings, or Remote Desktop.",
+                        );
+                        #[cfg(target_os = "windows")]
+                        if virtmon_platform::windows_installer::has_embedded_driver()
+                            && ui.small_button("Install VirtMonIddCx Driver (Admin)").clicked()
+                        {
+                            match virtmon_platform::windows_installer::launch_elevated_install(
+                                "--install-driver-elevated",
+                            ) {
+                                Ok(msg) => self.status_banner = Some((false, msg)),
+                                Err(err) => {
+                                    self.status_banner = Some((true, err.to_string()));
+                                }
+                            }
+                        }
+                    });
+                });
+        }
+
         if let Some((is_err, ref msg)) = self.status_banner.clone() {
             ui.add_space(4.0);
             let color = if is_err {
@@ -420,8 +465,9 @@ impl VirtMonApp {
                                 m.config.position.y,
                             ));
                             ui.small(format!(
-                                "ID: {}  •  Status: {}  •  Modes exposed: {}  •  OS ID: {}",
+                                "ID: {}  •  Serial: #{}  •  Status: {}  •  Modes: {}  •  OS ID: {}",
                                 m.id.short(),
+                                m.config.serial_number,
                                 m.status,
                                 m.config.modes.len().max(1),
                                 m.os_display_id.as_deref().unwrap_or("-")

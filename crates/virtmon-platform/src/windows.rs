@@ -80,13 +80,13 @@ impl WindowsIddCxBackend {
         use std::process::Command;
 
         let mut details = Vec::new();
-        let mut found_virtmon = self.iddcx_config_path.exists();
+        let mut found_virtmon = false;
         let mut found_mttvdd = self.vdd_settings_path.exists()
             || self.driver_dir().map(|d| d.exists()).unwrap_or(false);
 
-        if found_virtmon {
+        if self.iddcx_config_path.exists() {
             details.push(format!(
-                "Found VirtMonIddCx config: {}",
+                "Found VirtMonIddCx config file: {}",
                 self.iddcx_config_path.display()
             ));
         }
@@ -111,6 +111,13 @@ impl WindowsIddCxBackend {
                 found_mttvdd = true;
                 details.push("Detected MttVDD / IddSampleDriver in Windows Driver Store.".to_string());
             }
+        }
+
+        if !found_virtmon && crate::windows_installer::is_virtmon_adapter_present() {
+            details.push(
+                "WARNING: Orphan Root\\VirtMonIddCx device node exists, but driver is NOT installed in Driver Store (check C:\\ProgramData\\VirtMon\\install.log)."
+                    .to_string(),
+            );
         }
 
         let flavor = if found_virtmon {
@@ -228,8 +235,13 @@ impl WindowsIddCxBackend {
                         fs::create_dir_all(parent)?;
                     }
                     fs::write(&self.iddcx_config_path, &iddcx_json)?;
+                    let restart_note = crate::windows_installer::restart_virtmon_adapter()
+                        .unwrap_or_else(|| {
+                            "Restart/re-enable the VirtMon Virtual Display Adapter in Device Manager to apply."
+                                .to_string()
+                        });
                     return Ok(Some(format!(
-                        "Updated VirtMonIddCx config at {}. Restart/re-enable the VirtMon Virtual Display Adapter to apply.",
+                        "Updated VirtMonIddCx config at {}. {restart_note}",
                         self.iddcx_config_path.display()
                     )));
                 }
@@ -253,6 +265,26 @@ impl WindowsIddCxBackend {
             staged_json.display(),
             WINGET_INSTALL_CMD
         )))
+    }
+
+    fn next_display_num(&self) -> u32 {
+        self.monitors
+            .iter()
+            .filter_map(|m| m.os_display_id.as_deref())
+            .filter_map(|id| id.strip_prefix("VDD-"))
+            .filter_map(|n| n.parse::<u32>().ok())
+            .max()
+            .unwrap_or(0)
+            .saturating_add(1)
+    }
+
+    fn next_serial(&self) -> u32 {
+        self.monitors
+            .iter()
+            .map(|m| m.config.serial_number)
+            .max()
+            .unwrap_or(0)
+            .saturating_add(1)
     }
 }
 
@@ -292,6 +324,15 @@ impl DisplayBackend for WindowsIddCxBackend {
             "MttVDD fallback XML: {}",
             self.vdd_settings_path.display()
         ));
+        details.push(format!(
+            "Embedded driver inside this binary: {} ({} bytes)",
+            if crate::windows_installer::has_embedded_driver() {
+                "yes"
+            } else {
+                "no"
+            },
+            crate::windows_installer::embedded_driver_size_bytes()
+        ));
         details.push(
             "For open-source GitHub releases, VirtMonIddCx can be signed for free via SignPath Foundation."
                 .to_string(),
@@ -330,7 +371,7 @@ impl DisplayBackend for WindowsIddCxBackend {
         Ok(self.monitors.clone())
     }
 
-    fn create_monitor(&mut self, config: VirtualMonitorConfig) -> Result<VirtualMonitorInfo> {
+    fn create_monitor(&mut self, mut config: VirtualMonitorConfig) -> Result<VirtualMonitorInfo> {
         config.validate()?;
         if !cfg!(target_os = "windows") {
             return Err(VirtMonError::BackendUnavailable {
@@ -345,7 +386,15 @@ impl DisplayBackend for WindowsIddCxBackend {
             _ => MonitorStatus::PendingReload,
         };
 
-        let display_num = self.monitors.len() + 1;
+        let display_num = self.next_display_num();
+        if config.serial_number == 0
+            || self
+                .monitors
+                .iter()
+                .any(|m| m.config.serial_number == config.serial_number)
+        {
+            config.serial_number = self.next_serial();
+        }
         let mut info = VirtualMonitorInfo {
             id: MonitorId::new(),
             backend: BackendKind::WindowsIddCx,

@@ -13,7 +13,7 @@ Class=Display
 ClassGUID={4d36e968-e325-11ce-bfc1-08002be10318}
 Provider=%ManufacturerName%
 CatalogFile=VirtMonIddCx.cat
-DriverVer=12/20/2026,0.1.0.0
+DriverVer=12/20/2026,0.1.0.3
 
 [Manufacturer]
 %ManufacturerName%=Standard,NTamd64,NTarm64

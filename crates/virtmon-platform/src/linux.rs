@@ -245,6 +245,27 @@ EndSection
     fn try_apply_wayland_create(&self, _config: &VirtualMonitorConfig) -> Option<String> {
         None
     }
+
+    fn next_display_num(&self) -> u32 {
+        let prefix = format!("{}-", self.kind.as_str().to_ascii_uppercase());
+        self.monitors
+            .iter()
+            .filter_map(|m| m.os_display_id.as_deref())
+            .filter_map(|id| id.strip_prefix(&prefix))
+            .filter_map(|n| n.parse::<u32>().ok())
+            .max()
+            .unwrap_or(0)
+            .saturating_add(1)
+    }
+
+    fn next_serial(&self) -> u32 {
+        self.monitors
+            .iter()
+            .map(|m| m.config.serial_number)
+            .max()
+            .unwrap_or(0)
+            .saturating_add(1)
+    }
 }
 
 impl DisplayBackend for LinuxBackend {
@@ -331,7 +352,7 @@ impl DisplayBackend for LinuxBackend {
         Ok(self.monitors.clone())
     }
 
-    fn create_monitor(&mut self, config: VirtualMonitorConfig) -> Result<VirtualMonitorInfo> {
+    fn create_monitor(&mut self, mut config: VirtualMonitorConfig) -> Result<VirtualMonitorInfo> {
         config.validate()?;
         if !cfg!(target_os = "linux") {
             return Err(VirtMonError::BackendUnavailable {
@@ -375,14 +396,22 @@ impl DisplayBackend for LinuxBackend {
             ),
         };
 
+        let display_num = self.next_display_num();
+        if config.serial_number == 0
+            || self
+                .monitors
+                .iter()
+                .any(|m| m.config.serial_number == config.serial_number)
+        {
+            config.serial_number = self.next_serial();
+        }
         let info = VirtualMonitorInfo {
             id: MonitorId::new(),
             backend: self.kind,
             status,
             os_display_id: Some(format!(
-                "{}-{}",
-                self.kind.as_str().to_ascii_uppercase(),
-                self.monitors.len() + 1
+                "{}-{display_num}",
+                self.kind.as_str().to_ascii_uppercase()
             )),
             config,
             note,

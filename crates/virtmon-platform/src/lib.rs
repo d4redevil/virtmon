@@ -1,6 +1,7 @@
 pub mod linux;
 pub mod macos;
 pub mod windows;
+pub mod windows_installer;
 
 pub use linux::LinuxBackend;
 pub use macos::MacOsVirtualDisplayBackend;

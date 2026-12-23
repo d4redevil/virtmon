@@ -2,11 +2,13 @@
 //
 // VirtMonIddCx — Windows Indirect Display Driver (UMDF 2 / IddCx).
 
+#define _CRT_SECURE_NO_WARNINGS
 #include "Driver.h"
 
 #include <algorithm>
 #include <avrt.h>
 #include <cctype>
+#include <cstdarg>
 #include <cstdio>
 #include <cstring>
 #include <fstream>
@@ -19,6 +21,22 @@ namespace VirtMon::IddCx
 {
     namespace
     {
+        void DriverLog(const char* fmt, ...)
+        {
+            std::FILE* f = std::fopen("C:\\ProgramData\\VirtMon\\driver.log", "a");
+            if (!f)
+                return;
+            SYSTEMTIME st{};
+            GetLocalTime(&st);
+            std::fprintf(f, "[%02u:%02u:%02u.%03u] ", st.wHour, st.wMinute, st.wSecond, st.wMilliseconds);
+            va_list args;
+            va_start(args, fmt);
+            std::vfprintf(f, fmt, args);
+            va_end(args);
+            std::fprintf(f, "\n");
+            std::fclose(f);
+        }
+
         bool ParseUintAfterKey(const std::string& text, size_t startPos, const char* key, UINT& outVal)
         {
             const auto pos = text.find(key, startPos);
@@ -148,6 +166,22 @@ namespace VirtMon::IddCx
         edid[23] = 120; // Gamma 2.2 ((120 + 100) / 100)
         edid[24] = 0x0A; // RGB + preferred timing mode in DTD 1
 
+        // Standard sRGB chromaticity coordinates (bytes 25..34)
+        edid[25] = 0xEE; edid[26] = 0x91;
+        edid[27] = 0xA3; edid[28] = 0x54;
+        edid[29] = 0x4C; edid[30] = 0x99;
+        edid[31] = 0x26; edid[32] = 0x0F;
+        edid[33] = 0x50; edid[34] = 0x54;
+
+        // Established timings: 1024x768 @ 60Hz (byte 36 bit 3)
+        edid[35] = 0x00;
+        edid[36] = 0x08;
+        edid[37] = 0x00;
+
+        // Unused Standard Timing slots MUST be 0x01, 0x01 per VESA EDID 1.3.
+        for (size_t i = 38; i < 54; ++i)
+            edid[i] = 0x01;
+
         // Detailed Timing Descriptor 1 (offset 54) from preferred mode
         const UINT hBlank = 160;
         const UINT vBlank = 45;
@@ -184,6 +218,21 @@ namespace VirtMon::IddCx
         for (size_t i = len + 1; i < 13; ++i)
             edid[77 + i] = 0x20;
 
+        // Monitor Range Limits Descriptor (offset 90, tag 0xFD)
+        edid[93] = 0xFD;
+        edid[95] = 24;   // min V Hz
+        edid[96] = 240;  // max V Hz
+        edid[97] = 28;   // min H kHz
+        edid[98] = 250;  // max H kHz
+        edid[99] = 120;  // max pixel clock (x10 MHz = 1200 MHz)
+        edid[100] = 0x00;
+        edid[101] = 0x0A;
+        for (size_t i = 102; i < 108; ++i)
+            edid[i] = 0x20;
+
+        // Dummy Descriptor (offset 108, tag 0x10)
+        edid[111] = 0x10;
+
         // EDID checksum byte (sum of all 128 bytes mod 256 == 0)
         BYTE sum = 0;
         for (size_t i = 0; i < 127; ++i)
@@ -192,28 +241,27 @@ namespace VirtMon::IddCx
         return edid;
     }
 
+    void FillSignalInfo(DISPLAYCONFIG_VIDEO_SIGNAL_INFO& sig, UINT width, UINT height, UINT refreshHz, bool isMonitorMode)
+    {
+        sig.totalSize.cx = width;
+        sig.totalSize.cy = height;
+        sig.activeSize.cx = width;
+        sig.activeSize.cy = height;
+        sig.AdditionalSignalInfo.vSyncFreqDivider = isMonitorMode ? 0 : 1;
+        sig.AdditionalSignalInfo.videoStandard = 255; // D3DKMDT_VSS_OTHER
+        sig.vSyncFreq.Numerator = refreshHz;
+        sig.vSyncFreq.Denominator = 1;
+        sig.hSyncFreq.Numerator = refreshHz * height;
+        sig.hSyncFreq.Denominator = 1;
+        sig.scanLineOrdering = DISPLAYCONFIG_SCANLINE_ORDERING_PROGRESSIVE;
+        sig.pixelRate = static_cast<UINT64>(refreshHz) * static_cast<UINT64>(width) * static_cast<UINT64>(height);
+    }
+
     IDDCX_TARGET_MODE MakeTargetMode(UINT width, UINT height, UINT refreshHz)
     {
         IDDCX_TARGET_MODE mode{};
         mode.Size = sizeof(mode);
-
-        const UINT hTotal = width + 160;
-        const UINT vTotal = height + 45;
-        const UINT64 pixelRate = static_cast<UINT64>(hTotal) * static_cast<UINT64>(vTotal) * refreshHz;
-
-        auto& sig = mode.TargetVideoSignalInfo.targetVideoSignalInfo;
-        sig.pixelRate = pixelRate;
-        sig.hSyncFreq.Numerator = static_cast<UINT>(pixelRate);
-        sig.hSyncFreq.Denominator = hTotal;
-        sig.vSyncFreq.Numerator = refreshHz;
-        sig.vSyncFreq.Denominator = 1;
-        sig.activeSize.cx = width;
-        sig.activeSize.cy = height;
-        sig.totalSize.cx = hTotal;
-        sig.totalSize.cy = vTotal;
-        sig.AdditionalSignalInfo.vSyncFreqDivider = 0;
-        sig.AdditionalSignalInfo.videoStandard = 255; // Other
-        sig.scanLineOrdering = DISPLAYCONFIG_SCANLINE_ORDERING_PROGRESSIVE;
+        FillSignalInfo(mode.TargetVideoSignalInfo.targetVideoSignalInfo, width, height, refreshHz, false);
         return mode;
     }
 
@@ -326,8 +374,17 @@ namespace VirtMon::IddCx
 
     void IndirectDeviceContext::InitAdapter()
     {
+        IDDCX_ENDPOINT_VERSION version{};
+        version.Size = sizeof(version);
+        version.MajorVer = 0;
+        version.MinorVer = 1;
+        version.Build = 0;
+        version.SKU = 0;
+
         IDDCX_ADAPTER_CAPS caps{};
         caps.Size = sizeof(caps);
+        caps.Flags = IDDCX_ADAPTER_FLAGS_NONE;
+        caps.MaxDisplayPipelineRate = 0;
         caps.MaxMonitorsSupported = kMaxVirtualMonitors;
         caps.EndPointDiagnostics.Size = sizeof(caps.EndPointDiagnostics);
         caps.EndPointDiagnostics.GammaSupport = IDDCX_FEATURE_IMPLEMENTATION_NONE;
@@ -335,6 +392,8 @@ namespace VirtMon::IddCx
         caps.EndPointDiagnostics.pEndPointFriendlyName = L"VirtMon Indirect Display Adapter";
         caps.EndPointDiagnostics.pEndPointManufacturerName = L"VirtMon Open Source";
         caps.EndPointDiagnostics.pEndPointModelName = L"VirtMonIddCx";
+        caps.EndPointDiagnostics.pHardwareVersion = &version;
+        caps.EndPointDiagnostics.pFirmwareVersion = &version;
 
         WDF_OBJECT_ATTRIBUTES attr{};
         WDF_OBJECT_ATTRIBUTES_INIT_CONTEXT_TYPE(&attr, IndirectDeviceContextWrapper);
@@ -346,6 +405,8 @@ namespace VirtMon::IddCx
 
         IDARG_OUT_ADAPTER_INIT initOut{};
         NTSTATUS status = IddCxAdapterInitAsync(&initIn, &initOut);
+        DriverLog("IddCxAdapterInitAsync -> 0x%08lX (monitors=%u, modes=%zu)",
+            static_cast<unsigned long>(status), m_config.monitorCount, m_config.modes.size());
         if (NT_SUCCESS(status))
         {
             m_adapter = initOut.AdapterObject;
@@ -377,20 +438,38 @@ namespace VirtMon::IddCx
             info.MonitorDescription.Type = IDDCX_MONITOR_DESCRIPTION_TYPE_EDID;
             info.MonitorDescription.DataSize = static_cast<UINT>(edid.size());
             info.MonitorDescription.pData = edid.data();
+            // Deterministic, unique, non-zero ContainerId per connector index (required by IddCx).
+            info.MonitorContainerId = {
+                0x7A1B2C3Du,
+                0x4E5Fu,
+                0x4A6Bu,
+                { 0x8C, 0x7D, 0x9E, 0x0F, 0x1A, 0x2B, 0x3C, static_cast<unsigned char>(i + 1) }
+            };
 
             IDARG_IN_MONITORCREATE createIn{};
             createIn.ObjectAttributes = &attr;
             createIn.pMonitorInfo = &info;
 
             IDARG_OUT_MONITORCREATE createOut{};
-            if (!NT_SUCCESS(IddCxMonitorCreate(m_adapter, &createIn, &createOut)))
+            NTSTATUS createStatus = IddCxMonitorCreate(m_adapter, &createIn, &createOut);
+            if (!NT_SUCCESS(createStatus))
+            {
+                DriverLog("IddCxMonitorCreate[%u] FAILED -> 0x%08lX", i, static_cast<unsigned long>(createStatus));
                 continue;
+            }
 
             auto* monWrapper = WdfObjectGet_IndirectMonitorContextWrapper(createOut.MonitorObject);
             monWrapper->context = new IndirectMonitorContext(createOut.MonitorObject);
 
             IDARG_OUT_MONITORARRIVAL arrivalOut{};
-            if (NT_SUCCESS(IddCxMonitorArrival(createOut.MonitorObject, &arrivalOut)))
+            NTSTATUS arrivalStatus = IddCxMonitorArrival(createOut.MonitorObject, &arrivalOut);
+            DriverLog("IddCxMonitorArrival[%u] -> 0x%08lX (osLuid=%08lX:%08lX targetId=%u)",
+                i,
+                static_cast<unsigned long>(arrivalStatus),
+                static_cast<unsigned long>(arrivalOut.OsAdapterLuid.HighPart),
+                static_cast<unsigned long>(arrivalOut.OsAdapterLuid.LowPart),
+                arrivalOut.OsTargetId);
+            if (NT_SUCCESS(arrivalStatus))
             {
                 m_monitors.push_back(createOut.MonitorObject);
             }
@@ -485,8 +564,13 @@ NTSTATUS VirtMonEvtD0Entry(WDFDEVICE device, WDF_POWER_DEVICE_STATE /*previousSt
 
 _Use_decl_annotations_
 NTSTATUS VirtMonEvtIddCxAdapterInitFinished(
-    IDDCX_ADAPTER adapter, const IDARG_IN_ADAPTER_INIT_FINISHED* /*inArgs*/)
+    IDDCX_ADAPTER adapter, const IDARG_IN_ADAPTER_INIT_FINISHED* inArgs)
 {
+    VirtMon::IddCx::DriverLog("EvtIddCxAdapterInitFinished status=0x%08lX",
+        static_cast<unsigned long>(inArgs ? inArgs->AdapterInitStatus : 0));
+    if (inArgs && !NT_SUCCESS(inArgs->AdapterInitStatus))
+        return STATUS_SUCCESS;
+
     auto* wrapper = WdfObjectGet_IndirectDeviceContextWrapper(adapter);
     if (wrapper && wrapper->context)
         wrapper->context->FinishInit(0);
@@ -507,6 +591,8 @@ NTSTATUS VirtMonEvtIddCxParseMonitorDescription(
 {
     // Load modes dynamically from C:\ProgramData\VirtMon\iddcx_config.json.
     auto cfg = VirtMon::IddCx::LoadDriverConfig();
+    VirtMon::IddCx::DriverLog("EvtIddCxParseMonitorDescription inCount=%u modes=%zu",
+        inArgs->MonitorModeBufferInputCount, cfg.modes.size());
     outArgs->MonitorModeBufferOutputCount = static_cast<UINT>(cfg.modes.size());
     outArgs->PreferredMonitorModeIdx = 0;
 
@@ -521,6 +607,7 @@ NTSTATUS VirtMonEvtIddCxParseMonitorDescription(
             dst.MonitorVideoSignalInfo =
                 VirtMon::IddCx::MakeTargetMode(m.width, m.height, m.refreshHz)
                     .TargetVideoSignalInfo.targetVideoSignalInfo;
+            dst.MonitorVideoSignalInfo.AdditionalSignalInfo.vSyncFreqDivider = 0;
         }
     }
     return STATUS_SUCCESS;
@@ -533,6 +620,8 @@ NTSTATUS VirtMonEvtIddCxMonitorGetDefaultDescriptionModes(
     IDARG_OUT_GETDEFAULTDESCRIPTIONMODES* outArgs)
 {
     auto cfg = VirtMon::IddCx::LoadDriverConfig();
+    VirtMon::IddCx::DriverLog("EvtIddCxMonitorGetDefaultDescriptionModes inCount=%u modes=%zu",
+        inArgs->DefaultMonitorModeBufferInputCount, cfg.modes.size());
     outArgs->DefaultMonitorModeBufferOutputCount = static_cast<UINT>(cfg.modes.size());
     outArgs->PreferredMonitorModeIdx = 0;
 
@@ -546,6 +635,7 @@ NTSTATUS VirtMonEvtIddCxMonitorGetDefaultDescriptionModes(
             dst.Size = sizeof(dst);
             dst.Origin = IDDCX_MONITOR_MODE_ORIGIN_DRIVER;
             dst.MonitorVideoSignalInfo = VirtMon::IddCx::MakeTargetMode(m.width, m.height, m.refreshHz).TargetVideoSignalInfo.targetVideoSignalInfo;
+            dst.MonitorVideoSignalInfo.AdditionalSignalInfo.vSyncFreqDivider = 0;
         }
     }
     return STATUS_SUCCESS;
@@ -558,6 +648,8 @@ NTSTATUS VirtMonEvtIddCxMonitorQueryTargetModes(
     IDARG_OUT_QUERYTARGETMODES* outArgs)
 {
     auto cfg = VirtMon::IddCx::LoadDriverConfig();
+    VirtMon::IddCx::DriverLog("EvtIddCxMonitorQueryTargetModes inCount=%u modes=%zu",
+        inArgs->TargetModeBufferInputCount, cfg.modes.size());
     outArgs->TargetModeBufferOutputCount = static_cast<UINT>(cfg.modes.size());
 
     if (inArgs->TargetModeBufferInputCount >= cfg.modes.size()
@@ -576,6 +668,7 @@ _Use_decl_annotations_
 NTSTATUS VirtMonEvtIddCxMonitorAssignSwapChain(
     IDDCX_MONITOR monitor, const IDARG_IN_SETSWAPCHAIN* inArgs)
 {
+    VirtMon::IddCx::DriverLog("EvtIddCxMonitorAssignSwapChain");
     auto* wrapper = WdfObjectGet_IndirectMonitorContextWrapper(monitor);
     if (wrapper && wrapper->context)
     {
@@ -588,6 +681,7 @@ NTSTATUS VirtMonEvtIddCxMonitorAssignSwapChain(
 _Use_decl_annotations_
 NTSTATUS VirtMonEvtIddCxMonitorUnassignSwapChain(IDDCX_MONITOR monitor)
 {
+    VirtMon::IddCx::DriverLog("EvtIddCxMonitorUnassignSwapChain");
     auto* wrapper = WdfObjectGet_IndirectMonitorContextWrapper(monitor);
     if (wrapper && wrapper->context)
         wrapper->context->UnassignSwapChain();

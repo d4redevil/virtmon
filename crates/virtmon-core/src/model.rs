@@ -70,7 +70,7 @@ impl BackendKind {
         match self {
             BackendKind::Auto => "Auto Detect",
             BackendKind::MacOsCgVirtualDisplay => "macOS CGVirtualDisplay",
-            BackendKind::WindowsIddCx => "Windows IddCx (MttVDD)",
+            BackendKind::WindowsIddCx => "Windows IddCx (VirtMonIddCx / MttVDD)",
             BackendKind::LinuxVkms => "Linux VKMS",
             BackendKind::LinuxEvdi => "Linux EVDI",
             BackendKind::LinuxWaylandHeadless => "Linux Wayland Headless",
