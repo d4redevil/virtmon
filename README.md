@@ -5,9 +5,9 @@
 - **`virtmon-core`** — Domain model, BetterDummy-style aspect-ratio & HiDPI resolution preset catalog, JSON state store, `DisplayBackend` trait, and a synthetic **Mock** backend for CI/driver-free testing.
 - **`virtmon-platform`** — OS-specific backends:
   - **macOS (`macos-cgvirtualdisplay`)** — Private CoreGraphics `CGVirtualDisplay` Objective-C runtime bridge (same mechanism used by **BetterDummy / BetterDisplay**).
-  - **Windows (`windows-iddcx`)** — Integrates with this repo's own MIT-licensed **`VirtMonIddCx`** driver (`drivers/windows/VirtMonIddCx/`) *and* supports the signed community **`MttVDD`** driver as a fallback.
+  - **Windows (`windows-iddcx`)** — Bundles this repo's own MIT-licensed **`VirtMonIddCx`** driver (`drivers/windows/VirtMonIddCx/`), embedded right inside the executable and auto-installed on first run.
   - **Linux** — Supports **Wayland Headless** (`Sway`, `Hyprland`, `KDE KWin`, `GNOME Mutter`), **VKMS** (upstream kernel module), **EVDI** (DKMS framebuffer module), and **X11 Dummy** (`xf86-video-dummy` / `xrandr`).
-- **`drivers/windows/VirtMonIddCx/`** — Built-in MIT-licensed Windows UMDF 2 / `IddCx` virtual display driver (~200–500 KB compiled; eligible for **free SignPath Foundation OSS signing** on GitHub).
+- **`drivers/windows/VirtMonIddCx/`** — Built-in MIT-licensed Windows UMDF 2 / `IddCx` virtual display driver (~62 KB compiled; eligible for **free SignPath Foundation OSS signing** on GitHub).
 - **`virtmon` (`virtmon-cli`)** — Full-featured CLI with JSON output, presets browser, diagnostics (`doctor`), and OS driver guides.
 - **`virtmon-gui`** — Cross-platform desktop GUI (`eframe`/`egui`) with a built-in **system tray icon** (`tray-icon`) on Windows, macOS, and Linux.
 
@@ -27,12 +27,13 @@
 
 ### 2. Does Windows require installing a driver?
 - **Yes.** Windows has no user-space virtual monitor API; it requires an **Indirect Display Driver (`IddCx`)**.
-- **Recommended path (no Test Signing / Secure Boot changes):**
+- VirtMon embeds its own MIT-licensed **`VirtMonIddCx`** driver (~62 KB) directly inside the executable.
+- **Automatic install:** Launch `virtmon-gui.exe` (prompts UAC once on first run) or run:
   ```powershell
-  winget install --id=VirtualDrivers.Virtual-Display-Driver -e
+  virtmon.exe install-driver
   ```
-- VirtMon detects the installed driver via `C:\VirtualDisplayDriver` and `pnputil /enum-drivers`, and writes your configured monitor count and BetterDummy-style resolution list to `vdd_settings.xml` (override path with `VIRTMON_VDD_SETTINGS`).
-- See [drivers/windows/README.md](drivers/windows/README.md) for manual install and self-compiled IddCx / signing details.
+- VirtMon extracts the driver to `C:\ProgramData\VirtMon\driver\`, registers `Root\VirtMonIddCx`, and writes your monitor count and BetterDummy-style resolution list to `C:\ProgramData\VirtMon\iddcx_config.json` (override path with `VIRTMON_IDDCX_CONFIG`).
+- See [drivers/windows/README.md](drivers/windows/README.md) for local WDK build, test-signing, and free SignPath Foundation OSS signing details.
 
 ### 3. Linux possibilities & recommendations
 
@@ -89,7 +90,7 @@ cargo run -p virtmon-cli -- --backend mock clear
 ├── Cargo.toml
 ├── crates/
 │   ├── virtmon-core/        # Models, BetterDummy presets, DisplayBackend trait, MockBackend, store
-│   ├── virtmon-platform/    # macOS CGVirtualDisplay, Windows IddCx/MttVDD, Linux VKMS/EVDI/Wayland/X11
+│   ├── virtmon-platform/    # macOS CGVirtualDisplay, Windows VirtMonIddCx, Linux VKMS/EVDI/Wayland/X11
 │   ├── virtmon-cli/         # `virtmon` command-line binary
 │   └── virtmon-gui/         # `virtmon-gui` desktop app (eframe/egui) + system tray (tray-icon)
 ├── drivers/

@@ -115,21 +115,20 @@ Notes:
 "
         .to_string(),
         "windows" | "win" => "\
-=== Windows Virtual Monitor Setup (IddCx / MttVDD) ===
-Driver install required: YES (Windows requires an Indirect Display Driver / IddCx)
+=== Windows Virtual Monitor Setup (VirtMonIddCx) ===
+Driver install required: YES (bundled inside VirtMon — ~62 KB)
 
-Recommended (no Test Signing Mode required):
-  winget install --id=VirtualDrivers.Virtual-Display-Driver -e
+Automatic install (recommended):
+  1. Launch `virtmon-gui.exe` — it detects if `VirtMonIddCx` is missing and prompts UAC once
+     to extract it to C:\\ProgramData\\VirtMon\\driver\\ and register Root\\VirtMonIddCx.
+  2. Or from the CLI:
+       virtmon.exe install-driver
 
-Why:
-  - Commercially code-signed releases work on Windows 10/11 (x64 & ARM64) with Secure Boot on.
-  - Supports custom resolution lists, refresh rates (60/90/120/144/240 Hz), HDR, and HiDPI.
-  - VirtMon automatically writes `C:\\VirtualDisplayDriver\\vdd_settings.xml` (override path with VIRTMON_VDD_SETTINGS).
-
-Self-compiled custom IddCx driver alternative:
-  - Requires Visual Studio 2022 + Windows Driver Kit (WDK).
-  - Unsigned local builds require `bcdedit /set testsigning on` + reboot.
-  - Production distribution requires WHQL / EV attestation signing.
+Local developer test builds:
+  - Build: .\\drivers\\windows\\build.ps1 -Platform x64 -Configuration Release -TestSign
+  - Trust the self-signed test cert and run `bcdedit /set testsigning on` (Secure Boot off),
+    then reboot before installing.
+  - Public MIT GitHub releases signed via SignPath Foundation need NO Test Signing Mode.
 
 Testing without installing a driver:
   Use `--backend mock` in CLI or select `Mock (Synthetic)` in the GUI.

@@ -1,16 +1,14 @@
 use crate::backend::{BackendCapabilities, BackendDiagnostic, DisplayBackend};
 use crate::error::VirtMonError;
 use crate::model::{
-    BackendKind, MonitorId, MonitorStatus, VirtualMonitorConfig, VirtualMonitorInfo,
+    assign_unique_serial, next_numeric_suffix, BackendKind, MonitorId, MonitorStatus,
+    VirtualMonitorConfig, VirtualMonitorInfo,
 };
 use crate::store;
 use crate::Result;
 use std::path::PathBuf;
 
-/// Synthetic virtual display backend backed by a local JSON file.
-///
-/// Ideal for CI, development, UI/CLI prototyping, and testing on machines without
-/// kernel/indirect display drivers installed.
+/// Synthetic display backend backed by memory or a local JSON file (for dev/CI).
 pub struct MockBackend {
     state_path: Option<PathBuf>,
     monitors: Vec<VirtualMonitorInfo>,
@@ -42,15 +40,6 @@ impl MockBackend {
             monitors,
             next_display_num,
         })
-    }
-
-    fn next_serial(&self) -> u32 {
-        self.monitors
-            .iter()
-            .map(|m| m.config.serial_number)
-            .max()
-            .unwrap_or(0)
-            .saturating_add(1)
     }
 
     fn persist(&self) -> Result<()> {
@@ -105,15 +94,7 @@ impl DisplayBackend for MockBackend {
         let id = MonitorId::new();
         let os_display_id = format!("MOCK-{}", self.next_display_num);
         self.next_display_num += 1;
-
-        if config.serial_number == 0
-            || self
-                .monitors
-                .iter()
-                .any(|m| m.config.serial_number == config.serial_number)
-        {
-            config.serial_number = self.next_serial();
-        }
+        assign_unique_serial(&mut config, &self.monitors);
 
         let info = VirtualMonitorInfo {
             id,
@@ -204,15 +185,4 @@ mod tests {
         assert_ne!(m2.os_display_id, m3.os_display_id);
         assert_ne!(m2.config.serial_number, m3.config.serial_number);
     }
-}
-
-fn next_numeric_suffix(monitors: &[VirtualMonitorInfo], prefix: &str) -> u32 {
-    monitors
-        .iter()
-        .filter_map(|m| m.os_display_id.as_deref())
-        .filter_map(|id| id.strip_prefix(prefix))
-        .filter_map(|n| n.parse::<u32>().ok())
-        .max()
-        .unwrap_or(0)
-        .saturating_add(1)
 }

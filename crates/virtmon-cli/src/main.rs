@@ -283,8 +283,8 @@ fn main() -> Result<()> {
                         return Ok(());
                     }
                     println!(
-                        "{:<10} {:<26} {:<16} {:<8} {:<14} {}",
-                        "ID", "NAME", "RESOLUTION", "HiDPI", "STATUS", "OS ID"
+                        "{:<10} {:<26} {:<16} {:<8} {:<14} OS ID",
+                        "ID", "NAME", "RESOLUTION", "HiDPI", "STATUS"
                     );
                     println!("{}", "-".repeat(86));
                     for m in monitors {
@@ -418,8 +418,8 @@ fn cmd_presets(aspect: Option<&str>, show_modes: bool, json: bool) -> Result<()>
     }
 
     println!(
-        "{:<18} {:<8} {:<14} {:<14} {:<6} {}",
-        "ID", "ASPECT", "DEFAULT", "MAX BACKING", "HiDPI", "LABEL"
+        "{:<18} {:<8} {:<14} {:<14} {:<6} LABEL",
+        "ID", "ASPECT", "DEFAULT", "MAX BACKING", "HiDPI"
     );
     println!("{}", "-".repeat(92));
     for p in presets {
@@ -470,8 +470,8 @@ fn cmd_backends(json: bool) -> Result<()> {
     }
 
     println!(
-        "{:<24} {:<7} {:<8} {:<8} {:<8} {}",
-        "BACKEND", "READY", "HiDPI", "DRIVER", "PRIV", "NOTES"
+        "{:<24} {:<7} {:<8} {:<8} {:<8} NOTES",
+        "BACKEND", "READY", "HiDPI", "DRIVER", "PRIV"
     );
     println!("{}", "-".repeat(96));
     for (kind, caps, avail) in entries {

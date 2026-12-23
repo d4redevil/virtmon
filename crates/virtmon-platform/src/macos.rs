@@ -1,22 +1,8 @@
-//! macOS virtual display backend using CoreGraphics private `CGVirtualDisplay` APIs.
+//! macOS backend using private CoreGraphics `CGVirtualDisplay` Objective-C classes
+//! (same mechanism as BetterDummy / BetterDisplay; no driver install required).
 //!
-//! This follows the exact mechanism popularized by **BetterDummy / BetterDisplay**:
-//! 1. Look up `CGVirtualDisplayDescriptor`, `CGVirtualDisplayMode`,
-//!    `CGVirtualDisplaySettings`, and `CGVirtualDisplay` via the Objective-C runtime
-//!    (no private SDK headers required at compile time).
-//! 2. Populate `CGVirtualDisplayDescriptor` (`name`, `maxPixelsWide`, `maxPixelsHigh`,
-//!    `sizeInMillimeters`, `vendorID`, `productID`, `serialNum`, `queue`).
-//! 3. Construct an array of `CGVirtualDisplayMode` objects containing the full
-//!    BetterDummy-style resolution list for the monitor's aspect ratio.
-//! 4. Configure `CGVirtualDisplaySettings` with `modes` and `hiDPI = 1` (Retina scaling).
-//! 5. Instantiate `CGVirtualDisplay` with `-initWithDescriptor:` and call `-applySettings:`.
-//! 6. Keep the `CGVirtualDisplay` instance retained for the lifetime of the virtual monitor;
-//!    dropping/releasing it immediately tears down the display in macOS WindowServer.
-//!
-//! Caveats (inherited from macOS private APIs):
-//! - Not eligible for the Mac App Store.
-//! - Refresh rates are typically clamped to 60 Hz depending on macOS version.
-//! - Requires the host process (GUI or daemon) to stay alive while the monitor is active.
+//! Caveats: ineligible for the Mac App Store, refresh rate may clamp to 60 Hz,
+//! and the host process must stay running to keep virtual displays attached.
 
 use virtmon_core::{
     BackendCapabilities, BackendDiagnostic, BackendKind, DisplayBackend, MonitorId, Result,

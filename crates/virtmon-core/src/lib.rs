@@ -11,7 +11,7 @@ pub use error::{Result, VirtMonError};
 pub use manager::MonitorManager;
 pub use mock::MockBackend;
 pub use model::{
-    BackendKind, DisplayMode, MonitorId, MonitorStatus, PhysicalSizeMm, Position,
-    VirtualMonitorConfig, VirtualMonitorInfo,
+    assign_unique_serial, next_numeric_suffix, BackendKind, DisplayMode, MonitorId, MonitorStatus,
+    PhysicalSizeMm, Position, VirtualMonitorConfig, VirtualMonitorInfo,
 };
 pub use presets::{builtin_presets, find_preset, presets_for_aspect, AspectRatio, ResolutionPreset};

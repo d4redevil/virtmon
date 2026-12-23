@@ -1,27 +1,20 @@
-//! Windows Indirect Display Driver (`IddCx`) backend.
-//!
-//! Supports two MIT-licensed Indirect Display Drivers on Windows 10/11:
-//! 1. **VirtMonIddCx** (this repository's own UMDF 2 / IddCx driver in
-//!    `drivers/windows/VirtMonIddCx/`). Reads monitor count and custom
-//!    BetterDummy-style mode lists from `C:\ProgramData\VirtMon\iddcx_config.json`
-//!    (override via `VIRTMON_IDDCX_CONFIG`).
-//! 2. **MttVDD** (`VirtualDrivers/Virtual-Display-Driver`). Reads monitor count and
-//!    resolutions from `C:\VirtualDisplayDriver\vdd_settings.xml` (override via
-//!    `VIRTMON_VDD_SETTINGS`).
+//! Windows `IddCx` backend supporting `VirtMonIddCx` (`iddcx_config.json`)
+//! and `MttVDD` (`vdd_settings.xml`).
 
+use crate::windows_installer::{
+    is_virtmon_adapter_present, restart_virtmon_adapter, DEFAULT_IDDCX_CONFIG_PATH,
+};
 use serde::Serialize;
 use std::fs;
 use std::path::{Path, PathBuf};
 use virtmon_core::{
-    store, BackendCapabilities, BackendDiagnostic, BackendKind, DisplayBackend, MonitorId,
-    MonitorStatus, Result, VirtMonError, VirtualMonitorConfig, VirtualMonitorInfo,
+    assign_unique_serial, next_numeric_suffix, store, BackendCapabilities, BackendDiagnostic,
+    BackendKind, DisplayBackend, MonitorId, MonitorStatus, Result, VirtMonError,
+    VirtualMonitorConfig, VirtualMonitorInfo,
 };
 
-/// Default JSON config path read by `drivers/windows/VirtMonIddCx/src/Driver.cpp`.
-pub const DEFAULT_IDDCX_CONFIG_PATH: &str = r"C:\ProgramData\VirtMon\iddcx_config.json";
-/// Default XML config path used by `VirtualDrivers/Virtual-Display-Driver`.
+/// Default XML config path (kept for compatibility with `vdd_settings.xml` workflows).
 pub const DEFAULT_VDD_SETTINGS_PATH: &str = r"C:\VirtualDisplayDriver\vdd_settings.xml";
-pub const WINGET_INSTALL_CMD: &str = "winget install --id=VirtualDrivers.Virtual-Display-Driver -e";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WindowsDriverFlavor {
@@ -113,7 +106,7 @@ impl WindowsIddCxBackend {
             }
         }
 
-        if !found_virtmon && crate::windows_installer::is_virtmon_adapter_present() {
+        if !found_virtmon && is_virtmon_adapter_present() {
             details.push(
                 "WARNING: Orphan Root\\VirtMonIddCx device node exists, but driver is NOT installed in Driver Store (check C:\\ProgramData\\VirtMon\\install.log)."
                     .to_string(),
@@ -153,7 +146,7 @@ impl WindowsIddCxBackend {
                 resolutions.push((mode.width, mode.height, mhz));
             }
         }
-        resolutions.sort_unstable_by(|a, b| (b.0 * b.1, b.2).cmp(&(a.0 * a.1, a.2)));
+        resolutions.sort_unstable_by_key(|a| std::cmp::Reverse((a.0 * a.1, a.2)));
         resolutions.dedup();
         resolutions
     }
@@ -235,7 +228,7 @@ impl WindowsIddCxBackend {
                         fs::create_dir_all(parent)?;
                     }
                     fs::write(&self.iddcx_config_path, &iddcx_json)?;
-                    let restart_note = crate::windows_installer::restart_virtmon_adapter()
+                    let restart_note = restart_virtmon_adapter()
                         .unwrap_or_else(|| {
                             "Restart/re-enable the VirtMon Virtual Display Adapter in Device Manager to apply."
                                 .to_string()
@@ -261,30 +254,9 @@ impl WindowsIddCxBackend {
         }
 
         Ok(Some(format!(
-            "No driver installed yet. Staged iddcx_config.json at {}. Build drivers/windows/VirtMonIddCx (MIT) or install signed MttVDD: {}",
-            staged_json.display(),
-            WINGET_INSTALL_CMD
+            "VirtMonIddCx is not installed yet. Staged iddcx_config.json at {}. Launch virtmon-gui.exe or run `virtmon install-driver` to install.",
+            staged_json.display()
         )))
-    }
-
-    fn next_display_num(&self) -> u32 {
-        self.monitors
-            .iter()
-            .filter_map(|m| m.os_display_id.as_deref())
-            .filter_map(|id| id.strip_prefix("VDD-"))
-            .filter_map(|n| n.parse::<u32>().ok())
-            .max()
-            .unwrap_or(0)
-            .saturating_add(1)
-    }
-
-    fn next_serial(&self) -> u32 {
-        self.monitors
-            .iter()
-            .map(|m| m.config.serial_number)
-            .max()
-            .unwrap_or(0)
-            .saturating_add(1)
     }
 }
 
@@ -351,10 +323,8 @@ impl DisplayBackend for WindowsIddCxBackend {
             ),
             WindowsDriverFlavor::None => (
                 false,
-                "Driver missing (build drivers/windows/VirtMonIddCx or install signed MttVDD)".to_string(),
-                Some(format!(
-                    "pwsh drivers/windows/build.ps1 -TestSign   OR   {WINGET_INSTALL_CMD}"
-                )),
+                "Driver missing (launch virtmon-gui.exe or run `virtmon install-driver`)".to_string(),
+                Some("virtmon.exe install-driver".to_string()),
             ),
         };
 
@@ -386,15 +356,8 @@ impl DisplayBackend for WindowsIddCxBackend {
             _ => MonitorStatus::PendingReload,
         };
 
-        let display_num = self.next_display_num();
-        if config.serial_number == 0
-            || self
-                .monitors
-                .iter()
-                .any(|m| m.config.serial_number == config.serial_number)
-        {
-            config.serial_number = self.next_serial();
-        }
+        let display_num = next_numeric_suffix(&self.monitors, "VDD-");
+        assign_unique_serial(&mut config, &self.monitors);
         let mut info = VirtualMonitorInfo {
             id: MonitorId::new(),
             backend: BackendKind::WindowsIddCx,

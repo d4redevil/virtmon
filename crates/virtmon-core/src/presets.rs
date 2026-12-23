@@ -135,7 +135,7 @@ impl ResolutionPreset {
         }
 
         // Sort descending by pixel area so native/max mode appears first.
-        modes.sort_by(|a, b| (b.width * b.height).cmp(&(a.width * a.height)));
+        modes.sort_by_key(|a| std::cmp::Reverse(a.width * a.height));
         modes.dedup_by(|a, b| a.width == b.width && a.height == b.height && a.hidpi == b.hidpi);
         modes
     }

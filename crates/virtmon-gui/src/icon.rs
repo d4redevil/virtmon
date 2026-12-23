@@ -1,7 +1,4 @@
-/// Generates a crisp 32x32 RGBA virtual monitor icon in pure Rust.
-///
-/// Avoids external image asset files and decoding dependencies while providing
-/// matching icons for both the window titlebar and the OS system tray.
+/// Generates a 32x32 RGBA virtual monitor icon in pure Rust (no external asset files).
 pub fn generate_monitor_icon_rgba() -> (Vec<u8>, u32, u32) {
     const W: u32 = 32;
     const H: u32 = 32;

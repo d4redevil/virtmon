@@ -1,20 +1,12 @@
-//! Linux virtual monitor backends covering all major display stack options:
-//!
-//! 1. **VKMS (`linux-vkms`)** — Upstream Linux kernel Virtual Kernel Mode Setting driver.
-//!    Best modern kernel-level choice for both Wayland and X11; no DKMS required.
-//! 2. **EVDI (`linux-evdi`)** — DisplayLink's out-of-tree DKMS module (`evdi-dkms`).
-//!    Best if you later want raw framebuffer capture/streaming via `libevdi`.
-//! 3. **Wayland Headless (`linux-wayland-headless`)** — Native GPU-accelerated virtual
-//!    outputs directly inside Sway (`swaymsg create_output`), Hyprland
-//!    (`hyprctl output create headless`), KDE KWin (`kscreen-doctor`), or GNOME Mutter.
-//! 4. **X11 Dummy (`linux-x11-dummy`)** — Legacy Xorg `xf86-video-dummy` config generation
-//!    and `xrandr` mode helpers for disconnected outputs.
+//! Linux backends: VKMS (upstream kernel), EVDI (DKMS), Wayland headless
+//! (Sway/Hyprland/KWin/Mutter), and legacy X11 dummy (`xf86-video-dummy`).
 
 use std::path::Path;
 use std::path::PathBuf;
 use virtmon_core::{
-    store, BackendCapabilities, BackendDiagnostic, BackendKind, DisplayBackend, MonitorId,
-    MonitorStatus, Result, VirtMonError, VirtualMonitorConfig, VirtualMonitorInfo,
+    assign_unique_serial, next_numeric_suffix, store, BackendCapabilities, BackendDiagnostic,
+    BackendKind, DisplayBackend, MonitorId, MonitorStatus, Result, VirtMonError,
+    VirtualMonitorConfig, VirtualMonitorInfo,
 };
 
 #[cfg(target_os = "linux")]
@@ -245,27 +237,6 @@ EndSection
     fn try_apply_wayland_create(&self, _config: &VirtualMonitorConfig) -> Option<String> {
         None
     }
-
-    fn next_display_num(&self) -> u32 {
-        let prefix = format!("{}-", self.kind.as_str().to_ascii_uppercase());
-        self.monitors
-            .iter()
-            .filter_map(|m| m.os_display_id.as_deref())
-            .filter_map(|id| id.strip_prefix(&prefix))
-            .filter_map(|n| n.parse::<u32>().ok())
-            .max()
-            .unwrap_or(0)
-            .saturating_add(1)
-    }
-
-    fn next_serial(&self) -> u32 {
-        self.monitors
-            .iter()
-            .map(|m| m.config.serial_number)
-            .max()
-            .unwrap_or(0)
-            .saturating_add(1)
-    }
 }
 
 impl DisplayBackend for LinuxBackend {
@@ -396,23 +367,14 @@ impl DisplayBackend for LinuxBackend {
             ),
         };
 
-        let display_num = self.next_display_num();
-        if config.serial_number == 0
-            || self
-                .monitors
-                .iter()
-                .any(|m| m.config.serial_number == config.serial_number)
-        {
-            config.serial_number = self.next_serial();
-        }
+        let prefix = format!("{}-", self.kind.as_str().to_ascii_uppercase());
+        let display_num = next_numeric_suffix(&self.monitors, &prefix);
+        assign_unique_serial(&mut config, &self.monitors);
         let info = VirtualMonitorInfo {
             id: MonitorId::new(),
             backend: self.kind,
             status,
-            os_display_id: Some(format!(
-                "{}-{display_num}",
-                self.kind.as_str().to_ascii_uppercase()
-            )),
+            os_display_id: Some(format!("{prefix}{display_num}")),
             config,
             note,
         };

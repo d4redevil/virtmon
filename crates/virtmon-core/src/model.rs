@@ -366,6 +366,35 @@ pub struct VirtualMonitorInfo {
     pub note: Option<String>,
 }
 
+/// Returns the next monotonic numeric suffix for OS display IDs sharing `prefix`.
+pub fn next_numeric_suffix(monitors: &[VirtualMonitorInfo], prefix: &str) -> u32 {
+    monitors
+        .iter()
+        .filter_map(|m| m.os_display_id.as_deref())
+        .filter_map(|id| id.strip_prefix(prefix))
+        .filter_map(|n| n.parse::<u32>().ok())
+        .max()
+        .unwrap_or(0)
+        .saturating_add(1)
+}
+
+/// Ensures `config.serial_number` is non-zero and does not collide with any existing monitor.
+pub fn assign_unique_serial(config: &mut VirtualMonitorConfig, existing: &[VirtualMonitorInfo]) {
+    if config.serial_number != 0
+        && !existing
+            .iter()
+            .any(|m| m.config.serial_number == config.serial_number)
+    {
+        return;
+    }
+    config.serial_number = existing
+        .iter()
+        .map(|m| m.config.serial_number)
+        .max()
+        .unwrap_or(0)
+        .saturating_add(1);
+}
+
 fn gcd(mut a: u32, mut b: u32) -> u32 {
     while b != 0 {
         let t = b;

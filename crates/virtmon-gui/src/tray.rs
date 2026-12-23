@@ -167,9 +167,8 @@ fn parse_menu_id(id: &MenuId) -> Option<TrayAction> {
         Some(TrayAction::Quit)
     } else if let Some(preset) = raw.strip_prefix(PREFIX_QUICK_CREATE) {
         Some(TrayAction::QuickCreatePreset(preset.to_string()))
-    } else if let Some(monitor_id) = raw.strip_prefix(PREFIX_REMOVE) {
-        Some(TrayAction::RemoveMonitor(monitor_id.to_string()))
     } else {
-        None
+        raw.strip_prefix(PREFIX_REMOVE)
+            .map(|monitor_id| TrayAction::RemoveMonitor(monitor_id.to_string()))
     }
 }

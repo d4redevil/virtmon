@@ -289,7 +289,7 @@ namespace VirtMon::IddCx
             D3D11_SDK_VERSION,
             &m_device,
             nullptr,
-            &m_deviceContext);
+            nullptr);
         if (FAILED(hr))
             return hr;
 
@@ -604,10 +604,8 @@ NTSTATUS VirtMonEvtIddCxParseMonitorDescription(
             auto& dst = inArgs->pMonitorModes[i];
             dst.Size = sizeof(dst);
             dst.Origin = IDDCX_MONITOR_MODE_ORIGIN_MONITORDESCRIPTOR;
-            dst.MonitorVideoSignalInfo =
-                VirtMon::IddCx::MakeTargetMode(m.width, m.height, m.refreshHz)
-                    .TargetVideoSignalInfo.targetVideoSignalInfo;
-            dst.MonitorVideoSignalInfo.AdditionalSignalInfo.vSyncFreqDivider = 0;
+            VirtMon::IddCx::FillSignalInfo(
+                dst.MonitorVideoSignalInfo, m.width, m.height, m.refreshHz, true);
         }
     }
     return STATUS_SUCCESS;
@@ -634,8 +632,8 @@ NTSTATUS VirtMonEvtIddCxMonitorGetDefaultDescriptionModes(
             auto& dst = inArgs->pDefaultMonitorModes[i];
             dst.Size = sizeof(dst);
             dst.Origin = IDDCX_MONITOR_MODE_ORIGIN_DRIVER;
-            dst.MonitorVideoSignalInfo = VirtMon::IddCx::MakeTargetMode(m.width, m.height, m.refreshHz).TargetVideoSignalInfo.targetVideoSignalInfo;
-            dst.MonitorVideoSignalInfo.AdditionalSignalInfo.vSyncFreqDivider = 0;
+            VirtMon::IddCx::FillSignalInfo(
+                dst.MonitorVideoSignalInfo, m.width, m.height, m.refreshHz, true);
         }
     }
     return STATUS_SUCCESS;

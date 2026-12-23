@@ -22,7 +22,7 @@ drivers/windows/
   ```
   *(Override via `VIRTMON_IDDCX_CONFIG`.)*
 - `VirtMonIddCx` reads that JSON on adapter start and mode queries, generates valid EDID v1.3 blocks (`VTM` manufacturer ID), registers up to 16 virtual monitors via `IddCxMonitorArrival`, and drives each swapchain with Direct3D 11.
-- For users who already have **MttVDD** (`VirtualDrivers/Virtual-Display-Driver`) installed, VirtMon also auto-detects and updates `C:\VirtualDisplayDriver\vdd_settings.xml` seamlessly.
+- On Windows builds where `dist\windows-driver\x64\` exists, `build.rs` embeds the ~62 KB driver package directly into `virtmon.exe` and `virtmon-gui.exe`. Opening `virtmon-gui.exe` (or running `virtmon.exe install-driver`) extracts it to `C:\ProgramData\VirtMon\driver\`, adds it to the Driver Store, and registers `Root\VirtMonIddCx` automatically via one UAC prompt.
 
 ---
 
@@ -46,10 +46,20 @@ drivers/windows/
 Output driver package (`.dll`, `.inf`, `.cat`) is staged in `dist\windows-driver\x64\`.
 
 ### 3. Installing a Test-Signed Build Locally (Dev Only)
-```cmd
+In **Administrator PowerShell**:
+```powershell
+# 1. Trust the self-signed test certificate
+$cert = (Get-AuthenticodeSignature "dist\windows-driver\x64\VirtMonIddCx.dll").SignerCertificate
+Export-Certificate -Cert $cert -FilePath "$env:TEMP\virtmon-test.cer" | Out-Null
+Import-Certificate -FilePath "$env:TEMP\virtmon-test.cer" -CertStoreLocation "Cert:\LocalMachine\Root" | Out-Null
+Import-Certificate -FilePath "$env:TEMP\virtmon-test.cer" -CertStoreLocation "Cert:\LocalMachine\TrustedPublisher" | Out-Null
+
+# 2. Enable Test Signing Mode (requires Secure Boot off, then reboot)
 bcdedit /set testsigning on
-:: Reboot Windows, then install via Device Manager:
-:: Action -> Add legacy hardware -> Display adapters -> Have Disk -> VirtMonIddCx.inf
+```
+After rebooting, launch `virtmon-gui.exe` (it auto-installs the embedded driver on startup) or run:
+```powershell
+.\target\release\virtmon.exe install-driver
 ```
 
 ---
@@ -61,10 +71,4 @@ Because this repository is open source under the **MIT License**, you do **not**
 1. Push this repository publicly to GitHub with the root `LICENSE` (MIT).
 2. Apply to **[SignPath Foundation](https://signpath.org/)** for free open-source code signing.
 3. Connect GitHub Actions to SignPath so every release builds and signs `VirtMonIddCx.dll`, `VirtMonIddCx.cat`, `virtmon.exe`, and `virtmon-gui.exe` automatically.
-4. End users can then install `VirtMonIddCx` with **Secure Boot enabled** and **no Test Signing Mode** required.
-
-### Alternative Fallback (Pre-Signed Community Driver)
-If someone wants to test real monitors before your first signed release is ready, VirtMon still supports:
-```powershell
-winget install --id=VirtualDrivers.Virtual-Display-Driver -e
-```
+4. End users can then open `virtmon-gui.exe` with **Secure Boot enabled** and **no Test Signing Mode** required — the embedded driver installs automatically with a single UAC prompt.

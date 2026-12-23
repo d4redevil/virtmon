@@ -18,7 +18,6 @@
 #include <wrl/client.h>
 
 #include <array>
-#include <atomic>
 #include <cstdint>
 #include <memory>
 #include <thread>
@@ -56,7 +55,6 @@ namespace VirtMon::IddCx
         Microsoft::WRL::ComPtr<IDXGIFactory5> m_dxgiFactory;
         Microsoft::WRL::ComPtr<IDXGIAdapter1> m_adapter;
         Microsoft::WRL::ComPtr<ID3D11Device> m_device;
-        Microsoft::WRL::ComPtr<ID3D11DeviceContext> m_deviceContext;
         Microsoft::WRL::ComPtr<IDXGIDevice> m_dxgiDevice;
     };
 
@@ -121,7 +119,10 @@ namespace VirtMon::IddCx
     /// Generates a valid 128-byte EDID v1.3 block for a virtual monitor with manufacturer ID "VTM".
     std::array<BYTE, 128> BuildVirtualEdid(UINT monitorIndex, UINT preferredW, UINT preferredH, UINT preferredHz);
 
-    /// Builds an `IDDCX_TARGET_MODE` from pixel dimensions and refresh rate (CVT-like timing).
+    /// Populates a `DISPLAYCONFIG_VIDEO_SIGNAL_INFO` (`vSyncFreqDivider = 0` for monitor modes, `1` for target modes).
+    void FillSignalInfo(DISPLAYCONFIG_VIDEO_SIGNAL_INFO& sig, UINT width, UINT height, UINT refreshHz, bool isMonitorMode);
+
+    /// Builds an `IDDCX_TARGET_MODE` from pixel dimensions and refresh rate.
     IDDCX_TARGET_MODE MakeTargetMode(UINT width, UINT height, UINT refreshHz);
 }
 
